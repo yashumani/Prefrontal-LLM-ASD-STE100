@@ -1,5 +1,9 @@
 # Governed-context pilot
 
+**Looking for the five-layer Taxonomy pilot?** See the
+[executable slice and comparison replay](TAXONOMY.md). The original four-record
+sales profile below is intentionally retained as a separate regression fixture.
+
 This runnable skeleton tests the context lifecycle without an LLM. One invented
 sales domain has four linked records, one native SQL metric, and three deterministic
 consumer clients. Python 3.9+ and its standard library are sufficient.

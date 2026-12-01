@@ -4,7 +4,7 @@ import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .composable_model import ContextError, strict_json
+from .composable_model import ContextError, TAXONOMY_SCHEMA, strict_json
 
 
 MAX_FACT_BYTES = 262144
@@ -69,6 +69,9 @@ def execute_native(registry, actor, bundle, source_root, *, before_delivery=None
     if not measure or measure["kind"] != "measure":
         _denied()
     spec = measure["spec"]
+    if (measure["schema"] == TAXONOMY_SCHEMA and
+            (measure["id"] != "M_GROSS_ADDS" or spec.get("population") != "COMPLETED_ORDERS")):
+        _denied()
     if (spec.get("aggregation") != "count" or spec.get("expression") != "count_completed_orders"
             or spec.get("required_dimensions") != ["PERIOD"]
             or set(spec.get("optional_dimensions", [])) != {"CHANNEL", "PRODUCT"}):

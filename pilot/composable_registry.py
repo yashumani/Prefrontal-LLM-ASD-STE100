@@ -13,7 +13,7 @@ import re
 import sqlite3
 
 from .context_pilot import ContextError, canonical, digest, parse_time, utc_now, MAX_SOURCE_BYTES
-from .composable_model import validate_record
+from .composable_model import TAXONOMY_SCHEMA, relationship_id, validate_record
 from .composable_search import SearchMixin
 
 
@@ -253,6 +253,11 @@ class ComposableRegistry(SearchMixin):
     @staticmethod
     def _compatible(body, found):
         deps = {item["id"]: item["version"] for item in body["dependencies"]}
+        # A v2 label is not a migration: each dependency must model the same
+        # profile. Old approved contents never acquire new semantics in place.
+        if any(found[(rid, version)]["record"]["schema"] != body["schema"]
+               for rid, version in deps.items()):
+            raise ContextError("context_unavailable")
         def linked(identifier, kind):
             version = deps.get(identifier)
             envelope = found.get((identifier, version))
@@ -291,6 +296,11 @@ class ComposableRegistry(SearchMixin):
         elif body["kind"] == "event":
             for identifier in spec["entities"]:
                 linked(identifier, ("term", "dimension"))
+        elif body["kind"] == "relationship":
+            for identifier in spec["measures"]:
+                linked(identifier, "measure")
+            if spec["rule"] is not None:
+                linked(spec["rule"], "comparison_rule")
 
     def submit(self, actor, record):
         return self.submit_batch(actor, [record])[0]
@@ -449,6 +459,8 @@ class ComposableRegistry(SearchMixin):
                 raise ContextError("context_unavailable")
             envelopes = {}
             for body in [metric] + chosen:
+                if body["schema"] != metric["schema"]:
+                    raise ContextError("context_unavailable")
                 for envelope in self._closure(actor, workspace, body):
                     key = envelope["record"]["id"]
                     if key in envelopes and envelopes[key]["hash"] != envelope["hash"]:
@@ -473,6 +485,79 @@ class ComposableRegistry(SearchMixin):
             if revision != self._revision(workspace):
                 raise ContextError("context_unavailable")
             return result
+        except (ContextError, KeyError, TypeError, ValueError, sqlite3.Error, RecursionError):
+            raise ContextError("context_unavailable") from None
+
+    def compare(self, actor, workspace, left, right, selectors):
+        """Inspect one symmetric, side-by-side relationship; never run either metric.
+
+        Shared dimension names alone prove nothing. Exact canonical metric IDs
+        select one released relationship; both measures separately resolve the
+        same member cuts. Unknown or inaccessible records get the same denial.
+        Only an accessible, current relationship can explain its reviewed gaps.
+        """
+        try:
+            _, authority = self._authority(actor, workspace)
+            revision = self._revision(workspace)
+            identifier = relationship_id(left, right)
+            relation = self.get_record(actor, workspace, identifier)
+            if (relation["kind"] != "relationship" or relation["schema"] != TAXONOMY_SCHEMA
+                    or relation["spec"]["measures"] != sorted([left, right])):
+                raise ContextError("context_unavailable")
+            bundles = [self.resolve(actor, workspace, rid, selectors) for rid in (left, right)]
+            definitions, sources = [], []
+            for bundle in bundles:
+                nodes = {item["record"]["id"]: item["record"] for item in bundle["records"]}
+                measure = nodes[bundle["measure"]["id"]]
+                definitions.append(measure)
+                sources.append(nodes[measure["spec"]["source"]])
+            rule_id = relation["spec"]["rule"]
+            rule = self.get_record(actor, workspace, rule_id) if rule_id is not None else None
+            if (bundles[0]["selectors"] != bundles[1]["selectors"] or
+                    sources[0]["id"] != sources[1]["id"] or sources[0]["version"] != sources[1]["version"]
+                    or sources[0]["spec"]["grain"] != sources[1]["spec"]["grain"]):
+                reason = "source_or_grain_mismatch"
+            elif definitions[0]["spec"]["population"] != definitions[1]["spec"]["population"]:
+                reason = "population_mismatch"
+            elif rule is None:
+                reason = "interpretation_rule_missing"
+            elif rule["spec"]["disposition"] == "deny":
+                reason = "interpretation_restricted"
+            elif rule["spec"]["gaps"]:
+                reason = "interpretation_gaps"
+            else:
+                reason = "reviewed_side_by_side"
+            def ref(body):
+                return {"id": body["id"], "version": body["version"], "content_hash": digest(body)}
+            caveats = rule["spec"]["caveats"] if rule else []
+            # Preserve the individual measures' published qualifiers/caveats too.
+            guidance = {item["record"]["id"]: item["record"] for b in bundles for item in b["records"]
+                        if item["record"]["kind"] == "guidance"}
+            proof = {"contract": "prefrontal.comparison.v1", "workspace": workspace,
+                     "catalog_revision": revision, "comparison": "side_by_side",
+                     "status": "permitted" if reason == "reviewed_side_by_side" else "withheld",
+                     "reason": reason, "execution_authorized": False,
+                     "caveats": caveats, "gaps": rule["spec"]["gaps"] if rule else ["interpretation_rule_missing"],
+                     "measure_guidance": [{"record": ref(body), **body["spec"]}
+                                          for _, body in sorted(guidance.items())],
+                     "relationship": ref(relation), "rule": ref(rule) if rule else None,
+                     "measures": [ref(body) for body in definitions],
+                     "selectors": bundles[0]["selectors"], "measure_bundle_hashes": [b["bundle_hash"] for b in bundles],
+                     "provenance": [{"path": path, "sha256": sha} for path, sha in sorted({
+                         (item["path"], item["sha256"]) for group in
+                         ([b["provenance"] for b in bundles] + [relation["provenance"]] +
+                          ([rule["provenance"]] if rule else [])) for item in group})],
+                     "recheck_at_use": True}
+            if len(canonical(proof).encode("utf-8")) > MAX_CLOSURE_BYTES:
+                raise ContextError("context_unavailable")
+            for bundle in bundles:
+                self.revalidate(actor, bundle)
+            if self.get_record(actor, workspace, identifier) != relation:
+                raise ContextError("context_unavailable")
+            self._check_authority(actor, workspace, authority)
+            if self._revision(workspace) != revision:
+                raise ContextError("context_unavailable")
+            return proof
         except (ContextError, KeyError, TypeError, ValueError, sqlite3.Error, RecursionError):
             raise ContextError("context_unavailable") from None
 

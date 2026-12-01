@@ -5,6 +5,16 @@ runs on relevant changes to `main`. The Pages build places the browser workspace
 at the site root and preserves the earlier presentation under `presentation/`.
 Deployment status belongs to the exact workflow run, not to source-file presence.
 
+## Five semantic layers: an executable example
+
+The [Taxonomy replay and architecture map](pilot/TAXONOMY.md) show how Data,
+Metric, Taxonomy, Ontology and Interpretation work together in the local
+composable registry. The approved September Online × Postpaid slice returns
+two completed synthetic orders. Store exists in the data but is not a
+released member. A separate cross-metric description stays withheld until
+its exact Interpretation rule is reviewed **and** published. It never grants
+native execution. The older four-record revenue replay remains reproducible.
+
 ## Browser context workspace
 
 The [browser workspace](workspace/index.html) starts empty. A person can add or
