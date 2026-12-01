@@ -23,6 +23,7 @@ _HASH = re.compile(r"[0-9a-f]{64}\Z")
 OPERATIONS = {
     "context.search": ({"workspace", "query"}, {"layer", "kind", "dimension", "member", "page_size", "cursor"}),
     "context.resolve": ({"workspace", "measure", "selectors"}, set()),
+    "context.compare": ({"workspace", "left", "right", "selectors"}, set()),
     "context.revalidate": ({"bundle"}, set()),
     "context.validate": ({"record"}, set()),
     "context.export": ({"workspace", "id", "format"}, {"version"}),
@@ -132,6 +133,8 @@ class CLI:
             return registry.search(actor, **fields)
         if operation == "context.resolve":
             return registry.resolve(actor, **fields)
+        if operation == "context.compare":
+            return registry.compare(actor, **fields)
         if operation == "context.revalidate":
             return registry.revalidate(actor, fields["bundle"])
         if operation == "context.validate":

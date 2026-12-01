@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from .context_pilot import ContextError, canonical, digest
 
 SCHEMA = 'prefrontal.context.v1'
+TAXONOMY_SCHEMA = 'prefrontal.context.v2'
 MAX_RECORD_BYTES = 65536
 MAX_DIRECT_DEPENDENCIES = 32
 MAX_DEPTH = 16
@@ -21,12 +22,15 @@ MAX_BUNDLE_BYTES = 1048576
 MAX_BATCH_RECORDS = 256
 MAX_JSON_DEPTH = MAX_DEPTH
 MAX_INTEGER = 2 ** 63 - 1
-LAYERS = frozenset({'data', 'metric', 'ontology', 'interpretation'})
+LAYERS = frozenset({'data', 'metric', 'taxonomy', 'ontology', 'interpretation'})
 CLASSIFICATIONS = frozenset({'internal', 'restricted'})
 KIND_LAYERS = {'source': 'data', 'measure': 'metric', 'dimension': 'ontology',
                'member': 'ontology', 'guidance': 'interpretation',
                'term': 'ontology', 'event': 'ontology',
                'policy': 'interpretation', 'document': 'data'}
+# v1 is kept byte-for-byte canonical: old hashes and approvals never change.
+TAXONOMY_KIND_LAYERS = dict(KIND_LAYERS, dimension='taxonomy', member='taxonomy',
+                            relationship='ontology', comparison_rule='interpretation')
 RECORD_FIELDS = frozenset({'schema', 'id', 'version', 'layer', 'kind', 'name',
                            'aliases', 'description', 'narrative', 'owner',
                            'classification', 'valid_from', 'valid_until',
@@ -42,6 +46,8 @@ SPEC_FIELDS = {
     'event': frozenset({'trigger', 'time_field', 'entities'}),
     'policy': frozenset({'rule', 'applies_to'}),
     'document': frozenset({'media_type', 'summary', 'related'}),
+    'relationship': frozenset({'measures', 'rule'}),
+    'comparison_rule': frozenset({'disposition', 'caveats', 'gaps'}),
 }
 _ID = re.compile(r'[A-Z][A-Z0-9_]{1,95}\Z')
 _HASH = re.compile(r'[a-f0-9]{64}\Z')
@@ -153,6 +159,14 @@ def _id(value):
     return value
 
 
+def relationship_id(left, right):
+    """One symmetric lookup key per pair, with no delimiter or alias collisions."""
+    pair = sorted([_id(left), _id(right)])
+    if pair[0] == pair[1]:
+        _fail()
+    return 'CMP_' + digest(pair).upper()
+
+
 def _integer(value):
     if type(value) is not int or not 1 <= value <= MAX_INTEGER:
         _fail()
@@ -215,8 +229,11 @@ def _dependencies(values):
     return ids
 
 
-def _spec(kind, spec):
-    if type(spec) is not dict or set(spec) != SPEC_FIELDS[kind]:
+def _spec(kind, spec, schema):
+    fields = SPEC_FIELDS[kind]
+    if schema == TAXONOMY_SCHEMA and kind == 'measure':
+        fields = fields | {'population'}
+    if type(spec) is not dict or set(spec) != fields:
         _fail()
     refs = set()
     if kind == 'source':
@@ -238,6 +255,8 @@ def _spec(kind, spec):
         # Source mappings describe native bindings. They are deliberately not
         # dependency edges, avoiding source/dimension/member cycles.
     elif kind == 'measure':
+        if schema == TAXONOMY_SCHEMA:
+            _id(spec['population'])  # reviewed cohort identifier, never an inferred SQL predicate
         refs.add(_id(spec['source']))
         if spec['aggregation'] not in ('sum', 'count', 'average'):
             _fail()
@@ -265,6 +284,20 @@ def _spec(kind, spec):
     elif kind == 'guidance':
         _texts(spec['qualifiers'], nonempty=True)
         _texts(spec['caveats'], nonempty=True)
+    elif kind == 'relationship':
+        measures = _texts(spec['measures'], ids=True)
+        if len(measures) != 2 or measures != sorted(measures):
+            _fail()
+        refs.update(measures)
+        if spec['rule'] is not None:
+            if _id(spec['rule']) in refs:
+                _fail()
+            refs.add(spec['rule'])
+    elif kind == 'comparison_rule':
+        if spec['disposition'] not in ('allow', 'deny'):
+            _fail()
+        _texts(spec['caveats'])
+        _texts(spec['gaps'])
     elif kind == 'term':
         _text(spec['definition'])
         refs.update(_texts(spec['related_terms'], ids=True))
@@ -299,12 +332,13 @@ def validate_record(record):
         if len(encoded.encode('utf-8')) > MAX_RECORD_BYTES:
             _fail()
         body = json.loads(encoded)
-        if body['schema'] != SCHEMA:
+        if body['schema'] not in (SCHEMA, TAXONOMY_SCHEMA):
             _fail()
+        mapping = KIND_LAYERS if body['schema'] == SCHEMA else TAXONOMY_KIND_LAYERS
         _id(body['id'])
         _integer(body['version'])
-        if (type(body['kind']) is not str or body['kind'] not in KIND_LAYERS
-                or body['layer'] != KIND_LAYERS[body['kind']]
+        if (type(body['kind']) is not str or body['kind'] not in mapping
+                or body['layer'] != mapping[body['kind']]
                 or body['classification'] not in CLASSIFICATIONS):
             _fail()
         for field in ('name', 'description', 'narrative'):
@@ -322,7 +356,9 @@ def validate_record(record):
         dependencies = _dependencies(body['dependencies'])
         if body['id'] in dependencies:
             _fail()
-        refs = _spec(body['kind'], body['spec'])
+        refs = _spec(body['kind'], body['spec'], body['schema'])
+        if body['kind'] == 'relationship' and body['id'] != relationship_id(*body['spec']['measures']):
+            _fail()
         if body['kind'] == 'member':
             prefix = body['spec']['dimension'] + '_'
             if not body['id'].startswith(prefix) or len(body['id']) == len(prefix):

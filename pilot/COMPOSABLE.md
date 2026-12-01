@@ -1,5 +1,9 @@
 # Composable context profile
 
+The opted-in [five-layer taxonomy schema and replay](TAXONOMY.md) add governed
+Taxonomy members, typed metric pairs and a metadata-only comparison operation
+to this registry. The following v1 contract still works as documented.
+
 The additive v0.3 profile represents separately reviewed context records and
 resolves only the bounded dependency closure required by a task. It separates
 search, composition, validation and native use. Its schema identifier is

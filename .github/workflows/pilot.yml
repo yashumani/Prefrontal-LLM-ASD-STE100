@@ -73,6 +73,8 @@ jobs:
           python -m unittest discover -s pilot -t . -p 'test_*.py' -v 2>&1 | tee pilot-test-results.log
       - name: Reproduce deterministic lifecycle evidence
         run: python -m pilot.demo --output pilot-evidence
+      - name: Reproduce governed taxonomy and comparison evidence
+        run: python -B -m pilot.taxonomy_demo --output-root pilot-evidence/taxonomy
       - name: Reproduce selected knowledge lifecycle
         run: python -m pilot.knowledge_demo --output pilot-evidence/knowledge
       - name: Build and smoke-test clean composable release archive

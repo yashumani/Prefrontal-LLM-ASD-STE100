@@ -1,5 +1,9 @@
 # LLM handoff: composable context
 
+For the five-layer backend profile, read the [Taxonomy replay](pilot/TAXONOMY.md).
+Resolve only released cuts. For a cross-metric description, inspect the explicit
+pair and its Interpretation decision; missing guidance is not permission.
+
 Use the composable profile to locate and assemble bounded, approved context for
 a task. The local orchestration order is **search -> resolve -> validate ->
 consumer handoff**. The context agent selects candidate IDs and carries their
